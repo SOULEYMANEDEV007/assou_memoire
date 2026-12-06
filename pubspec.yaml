@@ -41,7 +41,7 @@ dependencies:
   uuid:
   flutter_local_notifications:
   dropdown_button2: ^2.3.9
-  package_info_plus: ^4.0.0
+  package_info_plus: ^8.3.0
   build_runner: ^2.4.9
   flutter_native_splash: ^2.4.4
   carousel_slider: ^5.1.1
@@ -112,4 +112,4 @@ flutter:
           weight: 600
 
 dependency_overrides:
-  path_provider_android: 2.2.23
+  path_provider_android: 2.2.23

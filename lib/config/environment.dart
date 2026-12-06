@@ -12,7 +12,7 @@ class Environment {
   // API Configuration
   static String get apiBaseUrl {
     final configured =
-        dotenv.env['API_BASE_URL'] ?? 'http://192.168.1.56:8000/api/v2';
+        dotenv.env['API_BASE_URL'] ?? 'http://192.168.100.15:8000/api/v2';
     // Sur Flutter Web (Edge / Chrome), si l'URL pointe vers une IP LAN (192.168.x.x) ou émulateur (10.0.2.2),
     // rediriger automatiquement vers 127.0.0.1 pour joindre le serveur local sans blocage
     if (kIsWeb) {
@@ -25,8 +25,8 @@ class Environment {
     }
     if (configured.contains('127.0.0.1') || configured.contains('localhost')) {
       return configured
-          .replaceAll('127.0.0.1', '192.168.1.56')
-          .replaceAll('localhost', '192.168.1.56');
+          .replaceAll('127.0.0.1', '192.168.100.15')
+          .replaceAll('localhost', '192.168.100.15');
     }
     return configured;
   }
@@ -41,6 +41,11 @@ class Environment {
       int.tryParse(dotenv.env['TOKEN_EXPIRY'] ?? '3600') ?? 3600;
 
   // Payment Configuration
+  static String get paymentMode =>
+      (dotenv.env['PAYMENT_MODE'] ?? 'sandbox').toLowerCase().trim();
+  static bool get isSandboxPayment => paymentMode == 'sandbox';
+  static String get sandboxPaymentLabel => 'MODE SANDBOX — PAIEMENT SIMULÉ';
+
   static String get waveApiKey => dotenv.env['WAVE_API_KEY'] ?? '';
   static String get waveSecretKey => dotenv.env['WAVE_SECRET_KEY'] ?? '';
   static String get waveBaseUrl =>

@@ -109,6 +109,18 @@ class ApiEndpoints {
   static String cancelPayment(String paymentId) =>
       Environment.getApiUrl('/paiements/$paymentId/cancel');
 
+  // Sandbox Payment Simulation Endpoints (Local/Dev only)
+  static String get sandboxPaymentConfig =>
+      Environment.getApiUrl('/v2/payments/sandbox/config');
+  static String get sandboxPaymentPreview =>
+      Environment.getApiUrl('/v2/payments/sandbox/preview');
+  static String get sandboxPaymentInitiate =>
+      Environment.getApiUrl('/v2/payments/sandbox/initiate');
+  static String get sandboxPaymentSimulate =>
+      Environment.getApiUrl('/v2/payments/sandbox/simulate');
+  static String sandboxPaymentStatus(String reference) =>
+      Environment.getApiUrl('/v2/payments/sandbox/$reference');
+
   // My vouchers endpoints (real backend)
   static String get myPurchasedVouchers => Environment.getApiUrl('/mes-bon');
   static String get myReceivedVouchers =>

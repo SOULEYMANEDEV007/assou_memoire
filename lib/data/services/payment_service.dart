@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:ASSOU/widgets/toast_helper.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:http/http.dart' as http;
@@ -6,6 +8,7 @@ import 'package:ASSOU/config/environment.dart';
 import '../../config/api_endpoints.dart';
 import '../models/payment_model.dart';
 import '../models/api_response_model.dart';
+import '../models/sandbox_payment_model.dart';
 import '../models/voucher_purchase_request.dart';
 import '../models/voucher_purchase_response.dart';
 import '../../utils/logger.dart';
@@ -456,6 +459,241 @@ class PaymentService {
       );
     } catch (e) {
       return ApiResponseRelance.error('Échec de la relance du bon: $e');
+    }
+  }
+
+  // =========================================================================
+  // SANDBOX PAYMENT SIMULATION (Local / Demo Environment)
+  // =========================================================================
+
+  /// Step 2 — Initialize a PENDING sandbox payment transaction on Laravel backend.
+  static Future<SandboxApiResult<SandboxTransactionData>>
+      initiateSandboxPayment({
+    required String token,
+    required CustomVoucherPurchaseRequest request,
+    String? retryOfReference,
+  }) async {
+    final uri = Uri.parse(ApiEndpoints.sandboxPaymentInitiate);
+    final payload = <String, dynamic>{
+      ...request.toJson(),
+      'moyen_paiement': 'sandbox',
+      if (retryOfReference != null && retryOfReference.isNotEmpty)
+        'retry_of_reference': retryOfReference,
+    };
+
+    AppLogger.apiCall('POST', uri.toString(), body: payload);
+
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: _getAuthHeaders(token),
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      AppLogger.apiResponse(response.statusCode, uri.toString(),
+          response: response.body);
+
+      final decoded = _tryDecodeJson(response.body);
+      final message = (decoded?['message'] ?? 'Erreur serveur').toString();
+
+      if ((response.statusCode == 200 || response.statusCode == 201) &&
+          decoded?['success'] == true &&
+          decoded?['data'] is Map<String, dynamic>) {
+        return SandboxApiResult<SandboxTransactionData>(
+          success: true,
+          statusCode: response.statusCode,
+          message: message,
+          data: SandboxTransactionData.fromJson(
+            decoded!['data'] as Map<String, dynamic>,
+          ),
+        );
+      }
+
+      return SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: response.statusCode,
+        message: message,
+      );
+    } on TimeoutException {
+      return const SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message:
+            'Délai dépassé lors de la connexion au serveur. Vérifiez que le backend Laravel est démarré.',
+        isNetworkError: true,
+      );
+    } on SocketException {
+      return const SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message:
+            'Impossible de joindre le serveur ASSOU. Vérifiez votre connexion réseau.',
+        isNetworkError: true,
+      );
+    } catch (e) {
+      AppLogger.error('Sandbox initiate exception', 'SANDBOX_PAYMENT', e);
+      return SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message: 'Erreur réseau ou serveur: $e',
+        isNetworkError: true,
+      );
+    }
+  }
+
+  /// Steps 4, 5, 6 — Send selected simulation scenario (SUCCESS / FAILED / CANCELLED)
+  /// to the backend. The backend validates state, updates DB, and activates the voucher.
+  static Future<SandboxApiResult<SandboxTransactionData>>
+      simulateSandboxPayment({
+    required String token,
+    required String transactionReference,
+    required String outcome,
+    String? reason,
+  }) async {
+    final uri = Uri.parse(ApiEndpoints.sandboxPaymentSimulate);
+    final payload = <String, dynamic>{
+      'transaction_reference': transactionReference,
+      'outcome': outcome.toUpperCase(),
+      if (reason != null && reason.isNotEmpty) 'reason': reason,
+    };
+
+    AppLogger.apiCall('POST', uri.toString(), body: payload);
+
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: _getAuthHeaders(token),
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+
+      AppLogger.apiResponse(response.statusCode, uri.toString(),
+          response: response.body);
+
+      final decoded = _tryDecodeJson(response.body);
+      final message =
+          (decoded?['message'] ?? 'Erreur lors du traitement du paiement')
+              .toString();
+
+      if (response.statusCode == 200 &&
+          decoded?['success'] == true &&
+          decoded?['data'] is Map<String, dynamic>) {
+        return SandboxApiResult<SandboxTransactionData>(
+          success: true,
+          statusCode: response.statusCode,
+          message: message,
+          data: SandboxTransactionData.fromJson(
+            decoded!['data'] as Map<String, dynamic>,
+          ),
+        );
+      }
+
+      return SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: response.statusCode,
+        message: message,
+      );
+    } on TimeoutException {
+      return const SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message:
+            'Connexion interrompue pendant la validation. Aucun succès n\'a été supposé — vérifiez le statut réel sur le serveur.',
+        isNetworkError: true,
+      );
+    } on SocketException {
+      return const SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message:
+            'Réseau indisponible pendant la validation. Vérifiez votre connexion puis consultez le statut réel de la transaction.',
+        isNetworkError: true,
+      );
+    } catch (e) {
+      AppLogger.error('Sandbox simulate exception', 'SANDBOX_PAYMENT', e);
+      return SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message: 'Erreur de communication avec le serveur: $e',
+        isNetworkError: true,
+      );
+    }
+  }
+
+  /// Fetch authoritative status of a sandbox transaction from the backend.
+  static Future<SandboxApiResult<SandboxTransactionData>>
+      getSandboxTransactionStatus({
+    required String token,
+    required String transactionReference,
+  }) async {
+    final uri = Uri.parse(
+      ApiEndpoints.sandboxPaymentStatus(transactionReference),
+    );
+
+    AppLogger.apiCall('GET', uri.toString());
+
+    try {
+      final response = await http
+          .get(uri, headers: _getAuthHeaders(token))
+          .timeout(const Duration(seconds: 15));
+
+      AppLogger.apiResponse(response.statusCode, uri.toString(),
+          response: response.body);
+
+      final decoded = _tryDecodeJson(response.body);
+      final message = (decoded?['message'] ?? 'Erreur serveur').toString();
+
+      if (response.statusCode == 200 &&
+          decoded?['success'] == true &&
+          decoded?['data'] is Map<String, dynamic>) {
+        return SandboxApiResult<SandboxTransactionData>(
+          success: true,
+          statusCode: response.statusCode,
+          message: message,
+          data: SandboxTransactionData.fromJson(
+            decoded!['data'] as Map<String, dynamic>,
+          ),
+        );
+      }
+
+      return SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: response.statusCode,
+        message: message,
+      );
+    } on TimeoutException {
+      return const SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message: 'Délai dépassé lors de la vérification du statut.',
+        isNetworkError: true,
+      );
+    } on SocketException {
+      return const SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message: 'Serveur injoignable. Vérifiez votre connexion réseau.',
+        isNetworkError: true,
+      );
+    } catch (e) {
+      return SandboxApiResult<SandboxTransactionData>(
+        success: false,
+        statusCode: 0,
+        message: 'Erreur de vérification du statut: $e',
+        isNetworkError: true,
+      );
+    }
+  }
+
+  static Map<String, dynamic>? _tryDecodeJson(String body) {
+    try {
+      final parsed = jsonDecode(body);
+      return parsed is Map<String, dynamic> ? parsed : null;
+    } catch (_) {
+      return null;
     }
   }
 }

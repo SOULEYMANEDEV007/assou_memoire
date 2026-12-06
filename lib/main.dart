@@ -7,6 +7,7 @@ import 'package:ASSOU/widgets/inactivity_tracker.dart';
 import 'package:ASSOU/widgets/reward_celebration_overlay.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -27,6 +28,7 @@ final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin =
     FlutterLocalNotificationsPlugin();
 
 Future<void> initLocalNotifications() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
   const AndroidInitializationSettings initSettingsAndroid =
       AndroidInitializationSettings('@mipmap/ic_launcher');
 
@@ -60,22 +62,39 @@ void main() async {
 
   // Initialise Firebase et autres services
   await Environment.init();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+
+  bool firebaseReady = false;
+  try {
+    final firebaseOptions = DefaultFirebaseOptions.currentPlatform;
+    if (firebaseOptions.apiKey.isNotEmpty) {
+      await Firebase.initializeApp(options: firebaseOptions);
+      firebaseReady = true;
+    } else {
+      debugPrint('⚠️ Firebase ignoré : clé API manquante dans .env');
+    }
+  } catch (e) {
+    debugPrint('⚠️ Erreur init Firebase (ignorée en mode local): $e');
+  }
+
   await initLocalNotifications();
 
   // Charger les notifications existantes
   await loadNotificationsCount();
 
-  // Handler background
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  if (firebaseReady) {
+    // Handler background
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
 
-  // Si l’app est ouverte via une notif (terminated)
-  RemoteMessage? initialMessage =
-      await FirebaseMessaging.instance.getInitialMessage();
-  if (initialMessage != null) {
-    await NotificationService.saveNotification(initialMessage);
+    // Si l’app est ouverte via une notif (terminated)
+    try {
+      RemoteMessage? initialMessage =
+          await FirebaseMessaging.instance.getInitialMessage();
+      if (initialMessage != null) {
+        await NotificationService.saveNotification(initialMessage);
+      }
+    } catch (e) {
+      debugPrint('⚠️ Erreur getInitialMessage: $e');
+    }
   }
 
   // Bloquer l’orientation en portrait uniquement
@@ -127,57 +146,59 @@ class _MyAppState extends State<MyApp> {
       );
     });
 
-    // Demander l'autorisation pour iOS
-    _requestNotificationPermission();
+    if (Firebase.apps.isNotEmpty) {
+      // Demander l'autorisation pour iOS
+      _requestNotificationPermission();
 
-    // =========================
-    // Foreground notifications
-    // =========================
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
-      await NotificationService.saveNotification(message);
+      // =========================
+      // Foreground notifications
+      // =========================
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
+        await NotificationService.saveNotification(message);
 
-      // Rafraîchir les récompenses si c'est une notif de milestone ou badge
-      final type = message.data['type'];
-      if (type == 'milestone_reached' ||
-          type == 'badge_unlocked' ||
-          type == 'points_earned') {
-        if (mounted) {
-          context.read<RewardProvider>().refreshAll();
+        // Rafraîchir les récompenses si c'est une notif de milestone ou badge
+        final type = message.data['type'];
+        if (type == 'milestone_reached' ||
+            type == 'badge_unlocked' ||
+            type == 'points_earned') {
+          if (mounted) {
+            context.read<RewardProvider>().refreshAll();
+          }
         }
-      }
 
-      // Afficher notif locale
-      if (message.notification != null) {
-        const AndroidNotificationDetails androidDetails =
-            AndroidNotificationDetails(
-          'default_channel', // id channel
-          'Notifications', // nom du channel
-          importance: Importance.max,
-          priority: Priority.high,
-          playSound: true,
-        );
+        // Afficher notif locale
+        if (message.notification != null) {
+          const AndroidNotificationDetails androidDetails =
+              AndroidNotificationDetails(
+            'default_channel', // id channel
+            'Notifications', // nom du channel
+            importance: Importance.max,
+            priority: Priority.high,
+            playSound: true,
+          );
 
-        const NotificationDetails notifDetails =
-            NotificationDetails(android: androidDetails);
+          const NotificationDetails notifDetails =
+              NotificationDetails(android: androidDetails);
 
-        await flutterLocalNotificationsPlugin.show(
-          id: message.hashCode,
-          title: message.notification?.title,
-          body: message.notification?.body,
-          notificationDetails: notifDetails,
-        );
-      }
+          await flutterLocalNotificationsPlugin.show(
+            id: message.hashCode,
+            title: message.notification?.title,
+            body: message.notification?.body,
+            notificationDetails: notifDetails,
+          );
+        }
 
-      setState(() {}); // rafraîchir UI
-    });
+        setState(() {}); // rafraîchir UI
+      });
 
-    // =========================
-    // Notification cliquée
-    // =========================
-    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) async {
-      await NotificationService.saveNotification(message);
-      setState(() {});
-    });
+      // =========================
+      // Notification cliquée
+      // =========================
+      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) async {
+        await NotificationService.saveNotification(message);
+        setState(() {});
+      });
+    }
   }
 
   // Fonction pour demander la permission sur iOS

@@ -24,6 +24,7 @@ import '../../widgets/toast_helper.dart';
 import 'package:provider/provider.dart';
 import '../../providers/reward_provider.dart';
 import '../../config/environment.dart';
+import '../payment/sandbox_payment_screen.dart';
 
 class AcheterBonPage extends StatefulWidget {
   final bool showBottomNav;
@@ -86,7 +87,8 @@ class _AcheterBonPageState extends State<AcheterBonPage>
 
   bool notificationValue = false;
   String? boutiqueValue;
-  String? paymentMethod = 'wave';
+  String? paymentMethod = Environment.isSandboxPayment ? 'sandbox' : 'wave';
+  bool _isSubmittingPayment = false;
 
   @override
   void initState() {
@@ -119,6 +121,12 @@ class _AcheterBonPageState extends State<AcheterBonPage>
 
     searchController.addListener(() {
       _filterBoutiques();
+    });
+
+    montantController.addListener(() {
+      if (mounted) {
+        setState(() {});
+      }
     });
 
     // Listen for deep link payment results
@@ -359,6 +367,8 @@ class _AcheterBonPageState extends State<AcheterBonPage>
   }
 
   Future<void> _initiatePayment() async {
+    if (_isSubmittingPayment || isLoading) return;
+
     // Validate custom amount
     final montantStr = montantController.text.trim();
     if (montantStr.isEmpty) {
@@ -367,8 +377,9 @@ class _AcheterBonPageState extends State<AcheterBonPage>
     }
 
     final double? montant = double.tryParse(montantStr.replaceAll(' ', ''));
-    if (montant == null || montant < 5000) {
-      _showErrorSnackBar('Le montant doit être au moins de 5 000 FCFA');
+    if (montant == null || montant < 5000 || montant > 500000) {
+      _showErrorSnackBar(
+          'Le montant doit être compris entre 5 000 et 500 000 FCFA');
       return;
     }
 
@@ -381,37 +392,81 @@ class _AcheterBonPageState extends State<AcheterBonPage>
       return;
     }
 
-    // Boutique logic
-    // If a boutique is selected, it's specific. If not, it's universal (or enforce selection?)
-    // Assuming if boutique is null, it's universal.
-    final bool isUniversal = selectedBoutique == null;
+    if (token == null || token!.isEmpty) {
+      token = await UserService.getAuthToken();
+      if (token == null || token!.isEmpty) {
+        _showErrorSnackBar('Session expirée. Veuillez vous reconnecter.');
+        return;
+      }
+    }
+
     final int? idBoutique = selectedBoutique?.id;
     final int? evenementId = selectedEventType?.id;
-    final String moyenPaiement = 'wave';
+    final bool useSandbox = Environment.isSandboxPayment;
+    final String moyenPaiement = useSandbox ? 'sandbox' : 'wave';
 
-    AppLogger.info('🛒 Amorce de l\'achat de bon personnalisé', 'ACHETER');
+    AppLogger.info(
+      useSandbox
+          ? '🧪 Initialisation d\'un paiement Sandbox (simulation locale)'
+          : '🛒 Amorce de l\'achat de bon personnalisé',
+      'ACHETER',
+    );
 
     try {
-      setState(() => isLoading = true);
-
-      // URLs de redirection avec schéma assou:// pour une ouverture directe de l'app
-      // Note: Le backend ajoutera probablement la référence à la fin de l'URL
-      final successUrl = 'assou://payment/success';
-      final errorUrl = 'assou://payment/error';
+      setState(() {
+        isLoading = true;
+        _isSubmittingPayment = true;
+      });
 
       final request = CustomVoucherPurchaseRequest(
-          destinataire: recipientPhone,
-          evenementId: evenementId,
-          notifierEnvoyeur: notificationValue,
-          messagePersonnalise: messageController.text.trim(),
-          montantPersonnalise: double.parse(montantStr),
-          idBoutique: idBoutique,
-          destinataireName: recipientName.isEmpty ? null : recipientName,
-          moyenPaiement: moyenPaiement,
-          successUrl: successUrl,
-          errorUrl: errorUrl);
+        destinataire: recipientPhone,
+        evenementId: evenementId,
+        notifierEnvoyeur: notificationValue,
+        messagePersonnalise: messageController.text.trim(),
+        montantPersonnalise: montant,
+        idBoutique: idBoutique,
+        destinataireName: recipientName.isEmpty ? null : recipientName,
+        moyenPaiement: moyenPaiement,
+        successUrl: useSandbox ? null : 'assou://payment/success',
+        errorUrl: useSandbox ? null : 'assou://payment/error',
+      );
 
-      // Use the new custom voucher purchase method
+      // SANDBOX MODE: Never call Wave — initialize real PENDING transaction in Laravel DB
+      if (useSandbox) {
+        final sandboxResult = await PaymentService.initiateSandboxPayment(
+          token: token!,
+          request: request,
+        );
+
+        if (!mounted) return;
+
+        if (sandboxResult.success && sandboxResult.data != null) {
+          _currentPaymentReference = sandboxResult.data!.transactionReference;
+          AppLogger.info(
+            '✅ Transaction Sandbox initiée en statut PENDING : ${_currentPaymentReference}',
+            'ACHETER',
+          );
+
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => SandboxPaymentScreen(
+                token: token!,
+                initialTransaction: sandboxResult.data!,
+                originalRequest: request,
+              ),
+            ),
+          );
+        } else {
+          AppLogger.error(
+            '❌ Échec initialisation Sandbox: ${sandboxResult.message}',
+            'ACHETER',
+          );
+          _showErrorSnackBar(sandboxResult.message);
+        }
+        return;
+      }
+
+      // Legacy Wave flow (non-sandbox)
       final response = await PaymentService.purchaseCustomVouchers(
         token: token!,
         request: request,
@@ -441,7 +496,10 @@ class _AcheterBonPageState extends State<AcheterBonPage>
       _showErrorSnackBar('Erreur lors de l\'achat: $e');
     } finally {
       if (mounted) {
-        setState(() => isLoading = false);
+        setState(() {
+          isLoading = false;
+          _isSubmittingPayment = false;
+        });
       }
     }
   }
@@ -1395,6 +1453,116 @@ class _AcheterBonPageState extends State<AcheterBonPage>
     }
   }
 
+  double _getCustomVoucherAmount() {
+    final raw = montantController.text.trim().replaceAll(' ', '');
+    return double.tryParse(raw) ?? 0.0;
+  }
+
+  double _getCustomVoucherFees() {
+    final amount = _getCustomVoucherAmount();
+    if (amount <= 0) return 0.0;
+    return (amount * 0.05).roundToDouble();
+  }
+
+  double _getCustomVoucherTotal() {
+    return _getCustomVoucherAmount() + _getCustomVoucherFees();
+  }
+
+  Widget _buildSummaryRow(String label, String value, {bool highlight = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: highlight ? 15 : 13,
+                fontWeight: highlight ? FontWeight.w700 : FontWeight.w500,
+                color: highlight ? Colors.black87 : Colors.grey[700],
+                fontFamily: 'Nunito',
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: highlight ? 16 : 13,
+              fontWeight: highlight ? FontWeight.w800 : FontWeight.w600,
+              color: highlight ? const Color(0xFF2F55E0) : Colors.black87,
+              fontFamily: 'Nunito',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCheckoutSummaryCard() {
+    final double amount = _getCustomVoucherAmount();
+    final double fees = _getCustomVoucherFees();
+    final double total = _getCustomVoucherTotal();
+    final String boutiqueLabel = selectedBoutique?.name ?? 'Toutes les boutiques (Bon Universel)';
+    final String voucherLabel = amount > 0
+        ? 'Bon ${selectedBoutique == null ? "Universel" : selectedBoutique!.name}'
+        : 'Sélectionnez un montant';
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF2F55E0).withOpacity(0.2),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.receipt_long_outlined,
+                  color: Color(0xFF2F55E0), size: 20),
+              SizedBox(width: 8),
+              Text(
+                'Récapitulatif de la commande',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.black,
+                  fontFamily: 'Nunito',
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 20),
+          _buildSummaryRow('Bon sélectionné', voucherLabel),
+          _buildSummaryRow('Boutique', boutiqueLabel),
+          _buildSummaryRow(
+            'Montant du bon',
+            amount > 0 ? PriceUtils.formatPrice(amount) : '—',
+          ),
+          _buildSummaryRow(
+            'Frais applicables (5%)',
+            amount > 0 ? PriceUtils.formatPrice(fees) : '—',
+          ),
+          const Divider(height: 16),
+          _buildSummaryRow(
+            'Total à payer',
+            amount > 0 ? PriceUtils.formatPrice(total) : '—',
+            highlight: true,
+          ),
+          const SizedBox(height: 4),
+          _buildSummaryRow(
+            'Méthode de paiement',
+            Environment.isSandboxPayment ? 'Sandbox / Simulation' : 'Wave',
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     const Color primaryBlue = Color(0xFF2F55E0);
@@ -1587,65 +1755,153 @@ class _AcheterBonPageState extends State<AcheterBonPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Moyen de paiement',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.black,
-                            fontFamily: 'Nunito',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          /*decoration: BoxDecoration(
-                            color: const Color(0xFF4A90E2).withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: const Color(0xFF4A90E2),
-                              width: 2,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Moyen de paiement',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.black,
+                                fontFamily: 'Nunito',
+                              ),
                             ),
-                          ),*/
-                          child: Row(
-                            children: [
+                            if (Environment.isSandboxPayment)
                               Container(
-                                width: 20,
-                                height: 20,
-                                decoration: const BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Color(0xFF4A90E2),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B),
+                                  ),
                                 ),
-                                child: const Center(
-                                  child: Icon(
-                                    Icons.circle,
-                                    size: 10,
-                                    color: Colors.white,
+                                child: const Text(
+                                  'SANDBOX',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF92400E),
+                                    fontFamily: 'Nunito',
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              Image.asset(
-                                "assets/images/nav-logo.png",
-                                height: 100,
-                                width: 100,
-                                fit: BoxFit.contain,
-                              ),
-                              const SizedBox(width: 12),
-                              /*const Text(
-                                'wave',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF333333),
-                                ),
-                              ),*/
-                            ],
-                          ),
+                          ],
                         ),
+                        const SizedBox(height: 12),
+                        if (Environment.isSandboxPayment) ...[
+                          Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2F55E0).withOpacity(0.06),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFF2F55E0),
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Color(0xFF2F55E0),
+                                  ),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.check,
+                                      size: 14,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Icon(
+                                    Icons.science_outlined,
+                                    color: Color(0xFF2F55E0),
+                                    size: 24,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Sandbox / Simulation',
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF1E293B),
+                                          fontFamily: 'Nunito',
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        Environment.sandboxPaymentLabel,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFFB45309),
+                                          fontFamily: 'Nunito',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ] else
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 20,
+                                  height: 20,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Color(0xFF4A90E2),
+                                  ),
+                                  child: const Center(
+                                    child: Icon(
+                                      Icons.circle,
+                                      size: 10,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Image.asset(
+                                  "assets/images/nav-logo.png",
+                                  height: 100,
+                                  width: 100,
+                                  fit: BoxFit.contain,
+                                ),
+                                const SizedBox(width: 12),
+                              ],
+                            ),
+                          ),
                       ],
                     ),
                   ),
+
+                  const SizedBox(height: 16),
+
+                  // Récapitulatif de la commande (montant, frais, total)
+                  _buildCheckoutSummaryCard(),
 
                   const SizedBox(height: 24),
 
@@ -1655,28 +1911,57 @@ class _AcheterBonPageState extends State<AcheterBonPage>
                       width: double.infinity,
                       height: 56,
                       child: ElevatedButton(
-                        onPressed: () {
-                          if (_formKey.currentState!.validate()) {
-                            _initiatePayment();
-                          }
-                        },
+                        onPressed: _isSubmittingPayment
+                            ? null
+                            : () {
+                                if (_formKey.currentState!.validate()) {
+                                  _initiatePayment();
+                                }
+                              },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF4A90E2),
+                          backgroundColor: const Color(0xFF2F55E0),
                           foregroundColor: Colors.white,
+                          disabledBackgroundColor:
+                              const Color(0xFF2F55E0).withOpacity(0.6),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
                           elevation: 4,
-                          shadowColor: const Color(0xFF4A90E2).withOpacity(0.3),
+                          shadowColor: const Color(0xFF2F55E0).withOpacity(0.3),
                         ),
-                        child: const Text(
-                          'Acheter avec wave',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            fontFamily: 'Nunito',
-                          ),
-                        ),
+                        child: _isSubmittingPayment
+                            ? const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  SizedBox(width: 12),
+                                  Text(
+                                    'Initialisation du paiement...',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: 'Nunito',
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Text(
+                                Environment.isSandboxPayment
+                                    ? 'Payer ${PriceUtils.formatPrice(_getCustomVoucherTotal())} (Sandbox)'
+                                    : 'Acheter avec wave',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  fontFamily: 'Nunito',
+                                ),
+                              ),
                       ),
                     ),
                     const SizedBox(height: 8),
