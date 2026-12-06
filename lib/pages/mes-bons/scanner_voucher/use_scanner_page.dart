@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../../data/models/api_response_model.dart';
 import '../../../data/services/user_service.dart';
 import '../../../data/services/voucher_service.dart';
+import '../../../services/local_notification_helper.dart';
 
 class UseScannerPage extends StatefulWidget {
   final String idPaiementBon;
@@ -49,42 +50,56 @@ class _UseScannerPageState extends State<UseScannerPage> {
       if (!mounted) return;
 
       if (response.success) {
+        LocalNotificationHelper.show(
+          title: 'Bon utilisé avec succès',
+          body: response.message.isNotEmpty
+              ? response.message
+              : 'Votre bon d\'achat a été encaissé en boutique.',
+        );
         ToastHelper.showToast(
           context,
           title: "Utilisation du bon",
-          message: "Bon utilisé avec succès ✅",
+          message: response.message.isNotEmpty
+              ? "${response.message} ✅"
+              : "Bon utilisé avec succès ✅",
           type: ToastType.success,
         );
 
-        await Future.delayed(const Duration(milliseconds: 800));
+        await Future.delayed(const Duration(milliseconds: 900));
         if (!mounted) return;
-        Navigator.pushReplacementNamed(context, "/home");
+        Navigator.pushReplacementNamed(context, "/bons");
       } else {
         ToastHelper.showToast(
           context,
           title: "Utilisation du bon",
-          message: "Erreur lors de l'utilisation du bon ❌",
+          message: response.message.isNotEmpty
+              ? response.message
+              : "Erreur lors de l'utilisation du bon ❌",
           type: ToastType.error,
         );
 
-        await Future.delayed(const Duration(milliseconds: 800));
-        if (!mounted) return;
-        Navigator.pushReplacementNamed(context, "/home");
+        await Future.delayed(const Duration(milliseconds: 1200));
+        if (mounted) {
+          setState(() => _isProcessing = false);
+          _cameraController.start();
+        }
       }
     } catch (e) {
       if (!mounted) return;
       ToastHelper.showToast(
         context,
         title: "Utilisation du bon",
-        message: "Erreur lors de l'utilisation du bon ❌",
+        message: "Erreur réseau lors de l'utilisation du bon : $e",
         type: ToastType.error,
       );
 
-      await Future.delayed(const Duration(milliseconds: 800));
-      if (!mounted) return;
-      Navigator.pushReplacementNamed(context, "/bons");
-    } finally {
+      await Future.delayed(const Duration(milliseconds: 1200));
       if (mounted) {
+        setState(() => _isProcessing = false);
+        _cameraController.start();
+      }
+    } finally {
+      if (mounted && _isProcessing) {
         setState(() => _isProcessing = false);
       }
     }
@@ -102,72 +117,36 @@ class _UseScannerPageState extends State<UseScannerPage> {
 
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: const Color(0xFF2F55E0),
+        foregroundColor: Colors.white,
+        title: const Text(
+          'Scanner le QR boutique',
+          style: TextStyle(fontFamily: 'Nunito', fontWeight: FontWeight.w700),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.flash_on),
+            tooltip: 'Lampe torche',
+            onPressed: () => _cameraController.toggleTorch(),
+          ),
+        ],
       ),
       backgroundColor: Colors.black,
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final screenWidth = constraints.maxWidth;
-          final screenHeight = constraints.maxHeight;
-
-          // Position du carré au centre (en coordonnées écran)
-          final left = (screenWidth - boxSize) / 2;
-          final top = (screenHeight - boxSize) / 2;
-          final right = left + boxSize;
-          final bottom = top + boxSize;
-
           return Stack(
             children: [
               // 📷 Caméra
               MobileScanner(
                 controller: _cameraController,
                 onDetect: (capture) {
+                  if (capture.barcodes.isEmpty) return;
                   final rawValue = capture.barcodes.first.rawValue;
-                  final barcode = capture.barcodes.first;
-
-                  if (rawValue != null && mounted && !_isProcessing) {
-                    final corners = barcode.corners;
-
-                    // SOLUTION: Simplifier la détection
-                    // Option 1: Scanner dans toute la zone (plus fiable)
-                    if (corners.isNotEmpty) {
-                      // Calculer le centre en coordonnées caméra
-                      double centerX = 0;
-                      double centerY = 0;
-
-                      for (var corner in corners) {
-                        centerX += corner.dx;
-                        centerY += corner.dy;
-                      }
-
-                      centerX /= corners.length;
-                      centerY /= corners.length;
-
-                      // Convertir les coordonnées caméra vers écran
-                      final size = capture.size;
-                      if (size.width > 0 && size.height > 0) {
-                        // Ratio de conversion
-                        final scaleX = screenWidth / size.width;
-                        final scaleY = screenHeight / size.height;
-
-                        final screenX = centerX * scaleX;
-                        final screenY = centerY * scaleY;
-
-                        // Vérifier si dans la zone
-                        if (screenX >= left &&
-                            screenX <= right &&
-                            screenY >= top &&
-                            screenY <= bottom) {
-                          _onQrDetected(rawValue);
-                        }
-                      } else {
-                        // Si pas de size, scanner quand même
-                        _onQrDetected(rawValue);
-                      }
-                    } else {
-                      // Pas de coins détectés, scanner quand même
-                      _onQrDetected(rawValue);
-                    }
+                  if (rawValue != null &&
+                      rawValue.trim().isNotEmpty &&
+                      mounted &&
+                      !_isProcessing) {
+                    _onQrDetected(rawValue.trim());
                   }
                 },
               ),

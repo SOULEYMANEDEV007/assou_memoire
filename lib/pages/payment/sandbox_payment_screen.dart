@@ -8,6 +8,7 @@ import '../../data/models/voucher_purchase_request.dart';
 import '../../data/services/payment_service.dart';
 import '../../data/services/user_service.dart';
 import '../../providers/reward_provider.dart';
+import '../../services/local_notification_helper.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/price_utils.dart';
 import '../mes-bons/mes_bons.dart';
@@ -125,6 +126,11 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
       _resultAnimController.forward(from: 0);
 
       if (_transaction.status == SandboxPaymentStatus.success) {
+        LocalNotificationHelper.show(
+          title: 'Paiement Wave confirmé !',
+          body:
+              'Votre bon de ${PriceUtils.formatPrice(_transaction.voucherAmount)} (${_transaction.voucher.boutiqueName}) est actif.',
+        );
         try {
           context.read<RewardProvider>().refreshAll();
         } catch (_) {}

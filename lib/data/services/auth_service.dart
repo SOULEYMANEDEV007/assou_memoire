@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../config/api_endpoints.dart';
+import '../../services/local_notification_helper.dart';
 import 'package:ASSOU/pages/feature/notification/service/notification_service.dart';
 import '../models/user_model.dart';
 import '../models/api_response_model.dart';
@@ -299,6 +300,15 @@ class AuthService {
       if (response.statusCode == 200 && data['success']) {
         AppLogger.auth('Password reset request successful',
             userId: phoneNumber);
+        final String? resetCode = data['data']?['reset_code']?.toString();
+        if (resetCode != null && resetCode.isNotEmpty) {
+          LocalNotificationHelper.show(
+            title: 'ASSOU • Réinitialisation',
+            body: 'Votre code de réinitialisation ASSOU est : $resetCode',
+            channelId: 'assou_otp_channel',
+            channelName: 'Codes OTP ASSOU',
+          );
+        }
         return PasswordResetResponse(
           success: true,
           message: data['message'],
@@ -409,6 +419,18 @@ class AuthService {
       );
       AppLogger.apiResponse(response.statusCode, ApiEndpoints.forgotPassword,
           response: response.body);
+      try {
+        final decoded = jsonDecode(response.body);
+        final String? resetCode = decoded['data']?['reset_code']?.toString();
+        if (resetCode != null && resetCode.isNotEmpty) {
+          LocalNotificationHelper.show(
+            title: 'ASSOU • Réinitialisation',
+            body: 'Votre code de réinitialisation ASSOU est : $resetCode',
+            channelId: 'assou_otp_channel',
+            channelName: 'Codes OTP ASSOU',
+          );
+        }
+      } catch (_) {}
       return ApiResponse.fromResponse(response);
     } catch (e) {
       AppLogger.error('Password reset request failed', 'AUTH', e);

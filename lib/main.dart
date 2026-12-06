@@ -20,6 +20,7 @@ import 'theme/app_theme.dart';
 import 'config/environment.dart';
 import 'data/services/deep_link_payment_service.dart';
 import 'firebase_options.dart';
+import 'services/local_notification_helper.dart';
 
 // =======================================
 // 🔔 Config plugin notifications locales
@@ -77,6 +78,7 @@ void main() async {
   }
 
   await initLocalNotifications();
+  await LocalNotificationHelper.requestAndroidPermission();
 
   // Charger les notifications existantes
   await loadNotificationsCount();

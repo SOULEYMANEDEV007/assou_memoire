@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import '../config/api_endpoints.dart';
 import '../utils/logger.dart';
 import '../data/models/user_model.dart' as UserData;
+import 'local_notification_helper.dart';
 
 class OtpService {
   // Send OTP to phone number
@@ -35,12 +36,23 @@ class OtpService {
 
       if (response.statusCode == 200 && data['success']) {
         AppLogger.info('OTP sent successfully to $phoneNumber', 'OTP_SERVICE');
+        final String? otpCode = data['data']?['otp_code']?.toString();
+        final int mins = data['data']?['expires_in_minutes'] ?? 5;
+        if (otpCode != null && otpCode.isNotEmpty) {
+          LocalNotificationHelper.show(
+            title: 'ASSOU • Code de vérification',
+            body:
+                'Votre code de vérification ASSOU est : $otpCode. Valable $mins minutes.',
+            channelId: 'assou_otp_channel',
+            channelName: 'Codes OTP ASSOU',
+          );
+        }
         return OtpResponse(
           success: true,
           message: data['message'],
           userId: data['data']['user_id'],
           expiresAt: DateTime.parse(data['data']['expires_at']),
-          expiresInMinutes: data['data']['expires_in_minutes'],
+          expiresInMinutes: mins,
         );
       } else {
         AppLogger.error(
