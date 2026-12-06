@@ -1560,7 +1560,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
           const SizedBox(height: 4),
           _buildSummaryRow(
             'Méthode de paiement',
-            Environment.isSandboxPayment ? 'Sandbox / Simulation' : 'Wave',
+            'Wave',
           ),
         ],
       ),
@@ -1759,145 +1759,79 @@ class _AcheterBonPageState extends State<AcheterBonPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Moyen de paiement',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.black,
-                                fontFamily: 'Nunito',
-                              ),
-                            ),
-                            if (Environment.isSandboxPayment)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF3C7),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: const Color(0xFFF59E0B),
-                                  ),
-                                ),
-                                child: const Text(
-                                  'SANDBOX',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF92400E),
-                                    fontFamily: 'Nunito',
-                                  ),
-                                ),
-                              ),
-                          ],
+                        const Text(
+                          'Moyen de paiement',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black,
+                            fontFamily: 'Nunito',
+                          ),
                         ),
                         const SizedBox(height: 12),
-                        if (Environment.isSandboxPayment) ...[
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2F55E0).withOpacity(0.06),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: const Color(0xFF2F55E0),
-                                width: 1.5,
-                              ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1DC4FF).withOpacity(0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFF1DC4FF),
+                              width: 1.5,
                             ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 22,
-                                  height: 22,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Color(0xFF2F55E0),
-                                  ),
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.check,
-                                      size: 14,
-                                      color: Colors.white,
-                                    ),
-                                  ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFF1DC4FF),
                                 ),
-                                const SizedBox(width: 12),
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
+                                child: const Center(
+                                  child: Icon(
+                                    Icons.check,
+                                    size: 14,
                                     color: Colors.white,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: const Icon(
-                                    Icons.science_outlined,
-                                    color: Color(0xFF2F55E0),
-                                    size: 24,
                                   ),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        'Sandbox / Simulation',
-                                        style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF1E293B),
-                                          fontFamily: 'Nunito',
-                                        ),
+                              ),
+                              const SizedBox(width: 12),
+                              Image.asset(
+                                "assets/images/nav-logo.png",
+                                height: 48,
+                                width: 92,
+                                fit: BoxFit.contain,
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Wave Mobile Money',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF1E293B),
+                                        fontFamily: 'Nunito',
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        Environment.sandboxPaymentLabel,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFB45309),
-                                          fontFamily: 'Nunito',
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ] else
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 20,
-                                  height: 20,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Color(0xFF4A90E2),
-                                  ),
-                                  child: const Center(
-                                    child: Icon(
-                                      Icons.circle,
-                                      size: 10,
-                                      color: Colors.white,
                                     ),
-                                  ),
+                                    Text(
+                                      'Paiement instantané sécurisé',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF64748B),
+                                        fontFamily: 'Nunito',
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 12),
-                                Image.asset(
-                                  "assets/images/nav-logo.png",
-                                  height: 100,
-                                  width: 100,
-                                  fit: BoxFit.contain,
-                                ),
-                                const SizedBox(width: 12),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -1947,7 +1881,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
                                   ),
                                   SizedBox(width: 12),
                                   Text(
-                                    'Initialisation du paiement...',
+                                    'Connexion à Wave...',
                                     style: TextStyle(
                                       fontSize: 15,
                                       fontWeight: FontWeight.w600,
@@ -1957,9 +1891,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
                                 ],
                               )
                             : Text(
-                                Environment.isSandboxPayment
-                                    ? 'Payer ${PriceUtils.formatPrice(_getCustomVoucherTotal())} (Sandbox)'
-                                    : 'Acheter avec wave',
+                                'Payer ${PriceUtils.formatPrice(_getCustomVoucherTotal())} avec Wave',
                                 style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,

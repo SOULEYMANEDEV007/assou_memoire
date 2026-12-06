@@ -6,13 +6,14 @@ import 'package:provider/provider.dart';
 import '../../data/models/sandbox_payment_model.dart';
 import '../../data/models/voucher_purchase_request.dart';
 import '../../data/services/payment_service.dart';
+import '../../data/services/user_service.dart';
 import '../../providers/reward_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/price_utils.dart';
 import '../mes-bons/mes_bons.dart';
 
-/// Realistic Sandbox Payment Gateway screen for local & academic thesis demo.
-/// Strictly backed by Laravel database transactions — never assumes success client-side.
+/// Realistic Wave Checkout screen backed by Laravel Sandbox Payment API.
+/// No real money is moved, yet every transaction & voucher state is persisted in MySQL.
 class SandboxPaymentScreen extends StatefulWidget {
   final String token;
   final SandboxTransactionData initialTransaction;
@@ -31,7 +32,14 @@ class SandboxPaymentScreen extends StatefulWidget {
 
 class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
     with SingleTickerProviderStateMixin {
+  static const Color _waveBlue = Color(0xFF1DC4FF);
+  static const Color _waveDeep = Color(0xFF0E7490);
+  static const Color _assouBlue = Color(0xFF2F55E0);
+
   late SandboxTransactionData _transaction;
+  final TextEditingController _wavePhoneController = TextEditingController();
+  final TextEditingController _wavePinController = TextEditingController();
+
   bool _isProcessing = false;
   bool _isRetrying = false;
   bool _isCheckingStatus = false;
@@ -54,22 +62,34 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
       parent: _resultAnimController,
       curve: Curves.easeOutBack,
     );
+    _prefillUserPhone();
+  }
+
+  Future<void> _prefillUserPhone() async {
+    try {
+      final user = await UserService.getCurrentUser();
+      if (mounted && user != null && user.phoneNumber.isNotEmpty) {
+        _wavePhoneController.text = user.phoneNumber;
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _wavePhoneController.dispose();
+    _wavePinController.dispose();
     _resultAnimController.dispose();
     super.dispose();
   }
 
-  Future<void> _triggerSimulation(String outcome) async {
+  Future<void> _processWavePayment(String outcome, {String? reason}) async {
     if (_isProcessing || _isRetrying) return;
     if (_transaction.status != SandboxPaymentStatus.pending) return;
 
     final String label = switch (outcome) {
-      'SUCCESS' => 'Validation du paiement auprès du serveur ASSOU...',
-      'FAILED' => 'Traitement du refus de paiement...',
-      'CANCELLED' => 'Annulation de la transaction en cours...',
+      'SUCCESS' => 'Validation du paiement Wave en cours...',
+      'FAILED' => 'Vérification du compte Wave...',
+      'CANCELLED' => 'Annulation du paiement en cours...',
       _ => 'Traitement en cours...',
     };
 
@@ -80,14 +100,15 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
       _hadNetworkError = false;
     });
 
-    // Short realistic gateway delay before confirming with backend
-    await Future.delayed(const Duration(milliseconds: 1100));
+    // Short realistic payment gateway processing animation
+    await Future.delayed(const Duration(milliseconds: 1200));
     if (!mounted) return;
 
     final result = await PaymentService.simulateSandboxPayment(
       token: widget.token,
       transactionReference: _transaction.transactionReference,
       outcome: outcome,
+      reason: reason,
     );
 
     if (!mounted) return;
@@ -104,7 +125,6 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
       _resultAnimController.forward(from: 0);
 
       if (_transaction.status == SandboxPaymentStatus.success) {
-        // Refresh user rewards / vouchers state
         try {
           context.read<RewardProvider>().refreshAll();
         } catch (_) {}
@@ -119,7 +139,6 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
     }
   }
 
-  /// Verify real backend transaction status (useful after network drop or conflict).
   Future<void> _verifyStatusFromServer() async {
     if (_isCheckingStatus || _isProcessing) return;
 
@@ -154,9 +173,9 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
-              'Statut serveur confirmé : EN ATTENTE (PENDING). Vous pouvez relancer une simulation.',
+              'Paiement toujours en attente de confirmation.',
             ),
-            backgroundColor: AppColors.primary,
+            backgroundColor: _assouBlue,
           ),
         );
       }
@@ -169,7 +188,6 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
     }
   }
 
-  /// Step 6 Retry: create a brand-new PENDING transaction on the backend without touching the failed/cancelled record.
   Future<void> _retryPayment() async {
     if (_isRetrying || _isProcessing) return;
 
@@ -192,17 +210,9 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
         _transaction = result.data!;
         _isRetrying = false;
         _errorMessage = null;
+        _wavePinController.clear();
       });
       _resultAnimController.reset();
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Nouvelle transaction créée : ${_transaction.transactionReference}',
-          ),
-          backgroundColor: AppColors.primary,
-        ),
-      );
     } else {
       setState(() {
         _isRetrying = false;
@@ -216,7 +226,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
     Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Référence copiée dans le presse-papiers'),
+        content: Text('Référence copiée'),
         duration: Duration(seconds: 2),
       ),
     );
@@ -229,12 +239,15 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
 
   @override
   Widget build(BuildContext context) {
+    final bool showFailureMenu =
+        _transaction.status == SandboxPaymentStatus.pending && !_isProcessing;
+
     return PopScope(
       canPop: !_isProcessing && !_isRetrying,
       child: Scaffold(
         backgroundColor: AppColors.background,
         appBar: AppBar(
-          backgroundColor: const Color(0xFF2F55E0),
+          backgroundColor: _assouBlue,
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: true,
@@ -242,61 +255,63 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
               _transaction.status != SandboxPaymentStatus.success &&
                   !_isProcessing,
           title: const Text(
-            'Passerelle de Paiement ASSOU',
+            'Paiement Wave',
             style: TextStyle(
               fontFamily: 'Nunito',
               fontWeight: FontWeight.w700,
-              fontSize: 17,
+              fontSize: 18,
             ),
           ),
+          actions: [
+            if (showFailureMenu)
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, color: Colors.white70),
+                onSelected: (value) {
+                  if (value == 'fail_balance') {
+                    _processWavePayment(
+                      'FAILED',
+                      reason: 'Solde Wave insuffisant pour effectuer ce paiement.',
+                    );
+                  } else if (value == 'fail_rejected') {
+                    _processWavePayment(
+                      'FAILED',
+                      reason: 'Transaction refusée par l\'opérateur Wave.',
+                    );
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem<String>(
+                    value: 'fail_balance',
+                    child: Row(
+                      children: [
+                        Icon(Icons.account_balance_wallet_outlined,
+                            size: 18, color: AppColors.error),
+                        SizedBox(width: 8),
+                        Text('Cas : Solde insuffisant'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'fail_rejected',
+                    child: Row(
+                      children: [
+                        Icon(Icons.error_outline,
+                            size: 18, color: AppColors.error),
+                        SizedBox(width: 8),
+                        Text('Cas : Paiement refusé'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+          ],
         ),
         body: SafeArea(
-          child: Column(
-            children: [
-              _buildSandboxBanner(),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
-                  child: _buildCurrentView(),
-                ),
-              ),
-            ],
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            child: _buildCurrentView(),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildSandboxBanner() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFEF3C7),
-        border: Border(
-          bottom: BorderSide(color: Color(0xFFF59E0B), width: 1),
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.science_outlined,
-              size: 16, color: Color(0xFFB45309)),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              _transaction.sandboxLabel,
-              style: const TextStyle(
-                fontFamily: 'Nunito',
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.4,
-                color: Color(0xFF92400E),
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -314,7 +329,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
         return _buildFailureOrCancelView();
       case SandboxPaymentStatus.pending:
       case SandboxPaymentStatus.unknown:
-        return _buildPendingGatewayView();
+        return _buildWaveCheckoutView();
     }
   }
 
@@ -333,17 +348,28 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const SizedBox(
-                width: 64,
-                height: 64,
-                child: CircularProgressIndicator(
-                  strokeWidth: 5,
-                  color: Color(0xFF2F55E0),
+              Image.asset(
+                'assets/images/nav-logo.png',
+                height: 46,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Icon(
+                  Icons.payment,
+                  color: _waveBlue,
+                  size: 46,
                 ),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
+              const SizedBox(
+                width: 52,
+                height: 52,
+                child: CircularProgressIndicator(
+                  strokeWidth: 4.5,
+                  color: _waveBlue,
+                ),
+              ),
+              const SizedBox(height: 22),
               Text(
-                _processingMessage ?? 'Traitement en cours...',
+                _processingMessage ?? 'Validation du paiement Wave...',
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontFamily: 'Nunito',
@@ -354,16 +380,17 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
               ),
               const SizedBox(height: 8),
               Text(
-                'Réf. ${_transaction.transactionReference}',
+                PriceUtils.formatPrice(_transaction.totalAmount),
                 style: const TextStyle(
                   fontFamily: 'Nunito',
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: _assouBlue,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               const Text(
-                'Veuillez ne pas fermer cette fenêtre.',
+                'Veuillez patienter quelques secondes...',
                 style: TextStyle(
                   fontFamily: 'Nunito',
                   fontSize: 12,
@@ -377,19 +404,19 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
     );
   }
 
-  Widget _buildPendingGatewayView() {
+  Widget _buildWaveCheckoutView() {
     return SingleChildScrollView(
       key: const ValueKey('pending'),
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // ASSOU Brand Header Card
+          // Wave + ASSOU Header Card
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFF2F55E0), Color(0xFF3B82F6)],
+                colors: [_waveBlue, _assouBlue],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -401,19 +428,20 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                 Row(
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Image.asset(
-                        'assets/images/assouLogo.png',
-                        width: 32,
-                        height: 32,
+                        'assets/images/nav-logo.png',
+                        height: 28,
+                        fit: BoxFit.contain,
                         errorBuilder: (_, __, ___) => const Icon(
-                          Icons.card_giftcard,
-                          color: Color(0xFF2F55E0),
-                          size: 28,
+                          Icons.payment,
+                          color: _waveBlue,
+                          size: 26,
                         ),
                       ),
                     ),
@@ -423,7 +451,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'ASSOU Pay Sandbox',
+                            'Wave Checkout',
                             style: TextStyle(
                               fontFamily: 'Nunito',
                               color: Colors.white,
@@ -432,7 +460,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                             ),
                           ),
                           Text(
-                            'Environnement de démonstration sécurisé',
+                            'Marchand : ASSOU Côte d\'Ivoire',
                             style: TextStyle(
                               fontFamily: 'Nunito',
                               color: Colors.white70,
@@ -442,12 +470,36 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                         ],
                       ),
                     ),
-                    _buildStatusPill(_transaction.status),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.22),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.lock_outline,
+                              size: 13, color: Colors.white),
+                          SizedBox(width: 4),
+                          Text(
+                            'Sécurisé',
+                            style: TextStyle(
+                              fontFamily: 'Nunito',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 20),
                 const Text(
-                  'Montant total à régler',
+                  'Montant à payer',
                   style: TextStyle(
                     fontFamily: 'Nunito',
                     color: Colors.white70,
@@ -470,7 +522,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
 
           const SizedBox(height: 16),
 
-          // Transaction Details Card
+          // Order Details Card
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -483,7 +535,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Détails de la transaction',
+                  'Détails du paiement',
                   style: TextStyle(
                     fontFamily: 'Nunito',
                     fontSize: 15,
@@ -499,32 +551,101 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                     icon: const Icon(Icons.copy, size: 16),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
-                    color: AppColors.primary,
+                    color: _assouBlue,
                     onPressed: () =>
                         _copyReference(_transaction.transactionReference),
                   ),
                 ),
-                _buildDetailRow('Bon sélectionné', _transaction.voucher.libelle),
+                _buildDetailRow('Bon', _transaction.voucher.libelle),
                 _buildDetailRow('Boutique', _transaction.voucher.boutiqueName),
                 _buildDetailRow(
-                    'Destinataire', _transaction.recipient.displayLabel),
+                    'Bénéficiaire', _transaction.recipient.displayLabel),
                 _buildDetailRow(
                   'Montant du bon',
                   PriceUtils.formatPrice(_transaction.voucherAmount),
                 ),
                 _buildDetailRow(
-                  'Frais applicables (${_transaction.feeRate.toStringAsFixed(0)}%)',
+                  'Frais (${_transaction.feeRate.toStringAsFixed(0)}%)',
                   PriceUtils.formatPrice(_transaction.fees),
                 ),
-                _buildDetailRow(
-                  'Méthode',
-                  'Sandbox / Simulation',
+                _buildDetailRow('Opérateur', 'Wave Mobile Money'),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // Realistic Wave Account Confirmation Card
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: _waveBlue.withOpacity(0.45)),
+              boxShadow: AppShadows.sm,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.phone_android, size: 18, color: _waveDeep),
+                    SizedBox(width: 8),
+                    Text(
+                      'Confirmation de votre compte Wave',
+                      style: TextStyle(
+                        fontFamily: 'Nunito',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
                 ),
-                _buildDetailRow(
-                  'Statut actuel',
-                  '${_transaction.status.labelFr} (${_transaction.status.apiValue})',
-                  valueColor: _transaction.status.color,
-                  isBold: true,
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _wavePhoneController,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
+                  decoration: InputDecoration(
+                    labelText: 'Numéro Wave',
+                    hintText: 'Ex : 07 00 00 00 00',
+                    prefixText: '+225 ',
+                    filled: true,
+                    fillColor: AppColors.surfaceVariant,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 14),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _wavePinController,
+                  keyboardType: TextInputType.number,
+                  obscureText: true,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(4),
+                  ],
+                  decoration: InputDecoration(
+                    labelText: 'Code secret Wave (4 chiffres)',
+                    hintText: '••••',
+                    prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                    filled: true,
+                    fillColor: AppColors.surfaceVariant,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 14),
+                  ),
                 ),
               ],
             ),
@@ -537,137 +658,82 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
 
           const SizedBox(height: 20),
 
-          // Simulation Actions Card
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
-              boxShadow: AppShadows.sm,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.tune, size: 18, color: Color(0xFF2F55E0)),
-                    SizedBox(width: 8),
-                    Text(
-                      'Choisir un scénario de simulation',
-                      style: TextStyle(
-                        fontFamily: 'Nunito',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
+          // Primary Wave Confirm Button
+          SizedBox(
+            height: 54,
+            child: ElevatedButton.icon(
+              onPressed: _isProcessing
+                  ? null
+                  : () => _processWavePayment(
+                        'SUCCESS',
+                        reason: 'Paiement Wave validé avec succès',
                       ),
-                    ),
-                  ],
+              icon: const Icon(Icons.check_circle_outline),
+              label: Text(
+                'Confirmer et payer ${PriceUtils.formatPrice(_transaction.totalAmount)}',
+                style: const TextStyle(
+                  fontFamily: 'Nunito',
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
                 ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Chaque choix est validé et enregistré en base de données par le serveur Laravel.',
-                  style: TextStyle(
-                    fontFamily: 'Nunito',
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
-                  ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _assouBlue,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                const SizedBox(height: 16),
-
-                // 1. Success Button
-                SizedBox(
-                  height: 52,
-                  child: ElevatedButton.icon(
-                    onPressed: _isProcessing
-                        ? null
-                        : () => _triggerSimulation('SUCCESS'),
-                    icon: const Icon(Icons.check_circle_outline),
-                    label: const Text(
-                      'Simuler un paiement réussi',
-                      style: TextStyle(
-                        fontFamily: 'Nunito',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.success,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      elevation: 2,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // 2. Failed Button
-                SizedBox(
-                  height: 50,
-                  child: OutlinedButton.icon(
-                    onPressed: _isProcessing
-                        ? null
-                        : () => _triggerSimulation('FAILED'),
-                    icon: const Icon(Icons.error_outline),
-                    label: const Text(
-                      'Simuler un paiement échoué',
-                      style: TextStyle(
-                        fontFamily: 'Nunito',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.error,
-                      side: const BorderSide(color: AppColors.error, width: 1.5),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                // 3. Cancel Button
-                SizedBox(
-                  height: 48,
-                  child: TextButton.icon(
-                    onPressed: _isProcessing
-                        ? null
-                        : () => _triggerSimulation('CANCELLED'),
-                    icon: const Icon(Icons.cancel_outlined),
-                    label: const Text(
-                      'Annuler le paiement',
-                      style: TextStyle(
-                        fontFamily: 'Nunito',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    style: TextButton.styleFrom(
-                      foregroundColor: AppColors.textSecondary,
-                      backgroundColor: AppColors.surfaceVariant,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+                elevation: 3,
+              ),
             ),
           ),
 
-          const SizedBox(height: 16),
-          const Text(
-            'Aucun montant réel n\'est débité dans cet environnement de démonstration.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Nunito',
-              fontSize: 12,
-              color: AppColors.textTertiary,
+          const SizedBox(height: 12),
+
+          // Cancel Payment Button
+          SizedBox(
+            height: 48,
+            child: TextButton(
+              onPressed: _isProcessing
+                  ? null
+                  : () => _processWavePayment(
+                        'CANCELLED',
+                        reason: 'Paiement Wave annulé par l\'utilisateur.',
+                      ),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.textSecondary,
+                backgroundColor: AppColors.surfaceVariant,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text(
+                'Annuler le paiement',
+                style: TextStyle(
+                  fontFamily: 'Nunito',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
+          ),
+
+          const SizedBox(height: 14),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.verified_user_outlined,
+                  size: 14, color: AppColors.textTertiary),
+              SizedBox(width: 6),
+              Text(
+                'Transaction chiffrée et protégée par ASSOU Pay',
+                style: TextStyle(
+                  fontFamily: 'Nunito',
+                  fontSize: 11,
+                  color: AppColors.textTertiary,
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -702,7 +768,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
           ),
           const SizedBox(height: 20),
           const Text(
-            'Paiement confirmé !',
+            'Paiement Wave confirmé !',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'Nunito',
@@ -738,14 +804,25 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'Reçu de paiement',
-                      style: TextStyle(
-                        fontFamily: 'Nunito',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.textPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Image.asset(
+                          'assets/images/nav-logo.png',
+                          height: 24,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const SizedBox(),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Reçu de paiement',
+                          style: TextStyle(
+                            fontFamily: 'Nunito',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ],
                     ),
                     _buildStatusPill(_transaction.status),
                   ],
@@ -758,7 +835,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                     icon: const Icon(Icons.copy, size: 16),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
-                    color: AppColors.primary,
+                    color: _assouBlue,
                     onPressed: () =>
                         _copyReference(_transaction.transactionReference),
                   ),
@@ -773,7 +850,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                   'Date et heure',
                   _formatDateTime(_transaction.processedAt),
                 ),
-                _buildDetailRow('Méthode', 'Sandbox / Simulation'),
+                _buildDetailRow('Méthode', 'Wave Mobile Money'),
                 const Divider(height: 22),
                 const Text(
                   'Informations du bon',
@@ -802,7 +879,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                     _transaction.voucher.dateExpire!,
                   ),
                 _buildDetailRow(
-                  'Destinataire',
+                  'Bénéficiaire',
                   _transaction.recipient.displayLabel,
                 ),
               ],
@@ -811,7 +888,6 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
 
           const SizedBox(height: 24),
 
-          // View purchased voucher button
           SizedBox(
             height: 54,
             child: ElevatedButton.icon(
@@ -831,7 +907,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                 ),
               ),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2F55E0),
+                backgroundColor: _assouBlue,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
@@ -851,8 +927,8 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                 );
               },
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFF2F55E0),
-                side: const BorderSide(color: Color(0xFF2F55E0)),
+                foregroundColor: _assouBlue,
+                side: const BorderSide(color: _assouBlue),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
                 ),
@@ -920,8 +996,8 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
           Text(
             _transaction.outcomeReason ??
                 (isCancelled
-                    ? 'Vous avez annulé la transaction. Aucun bon n\'a été activé.'
-                    : 'Le paiement a été refusé. Aucun bon n\'a été activé.'),
+                    ? 'Vous avez annulé la transaction Wave. Aucun montant n\'a été débité.'
+                    : 'Le paiement Wave n\'a pas abouti. Aucun montant n\'a été débité.'),
             textAlign: TextAlign.center,
             style: const TextStyle(
               fontFamily: 'Nunito',
@@ -946,7 +1022,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const Text(
-                      'Historique conservé',
+                      'Résumé de la transaction',
                       style: TextStyle(
                         fontFamily: 'Nunito',
                         fontSize: 15,
@@ -967,6 +1043,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                   'Date',
                   _formatDateTime(_transaction.processedAt),
                 ),
+                _buildDetailRow('Opérateur', 'Wave Mobile Money'),
                 _buildDetailRow(
                   'Bon activé',
                   'Non',
@@ -1001,7 +1078,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                     : const Icon(Icons.refresh),
                 label: Text(
                   _isRetrying
-                      ? 'Création d\'une nouvelle tentative...'
+                      ? 'Reconnexion à Wave...'
                       : 'Réessayer le paiement',
                   style: const TextStyle(
                     fontFamily: 'Nunito',
@@ -1010,7 +1087,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                   ),
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2F55E0),
+                  backgroundColor: _assouBlue,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
@@ -1031,7 +1108,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                 ),
               ),
               child: const Text(
-                'Retour au formulaire',
+                'Retour',
                 style: TextStyle(
                   fontFamily: 'Nunito',
                   fontSize: 15,
@@ -1087,7 +1164,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
                     )
                   : const Icon(Icons.sync, size: 16),
               label: const Text(
-                'Vérifier le statut réel sur le serveur',
+                'Vérifier le statut du paiement',
                 style: TextStyle(
                   fontFamily: 'Nunito',
                   fontSize: 13,
@@ -1114,7 +1191,7 @@ class _SandboxPaymentScreenState extends State<SandboxPaymentScreen>
         border: Border.all(color: status.color.withOpacity(0.6)),
       ),
       child: Text(
-        status.apiValue,
+        status.labelFr,
         style: TextStyle(
           fontFamily: 'Nunito',
           fontSize: 11,
