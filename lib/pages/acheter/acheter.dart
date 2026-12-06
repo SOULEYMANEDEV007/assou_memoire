@@ -222,6 +222,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
 
     try {
       final list = await BoutiqueService.getBoutiques(token: token!);
+      if (!mounted) return;
       setState(() {
         boutiques = list.map((b) {
           if (b.name == "Toutes les boutiques") {
@@ -260,6 +261,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
           'ACHETER');
     } catch (e) {
       AppLogger.error('Failed to load boutiques: $e', 'ACHETER');
+      if (!mounted) return;
       setState(() {
         isLoading = false;
       });
@@ -1419,6 +1421,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
         final apiEventTypes =
             await EventTypeService.getActiveEventTypes(token: token!);
 
+        if (!mounted) return;
         // Convertir en EventTypeModel
         setState(() {
           eventTypes = apiEventTypes.map((et) {
@@ -1438,6 +1441,7 @@ class _AcheterBonPageState extends State<AcheterBonPage>
       }
     } catch (e) {
       print('Erreur chargement événements: $e');
+      if (!mounted) return;
       setState(() => isLoadingEventTypes = false);
     }
   }
